@@ -171,7 +171,9 @@ npm run test:preview-terminal   # OpenNext/Wrangler local preview of /api/termin
 
 ### 3. Deploy
 
-Deploy via GitHub Actions on `main` (test → companion DO Worker → app), or locally:
+Deploy via GitHub Actions on `main` only (credential-free PR checks → companion DO Worker → app). See [`docs/ci-deploy-security.md`](docs/ci-deploy-security.md) for the Production environment settings and Cloudflare token rotation handoff.
+
+Locally:
 
 ```bash
 npm run deploy
