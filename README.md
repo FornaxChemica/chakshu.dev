@@ -150,10 +150,11 @@ Do **not** point tests or health checks at an archived Upstash database.
 
 #### Rollback
 
-1. Set `TERMINAL_RATE_LIMIT_BACKEND=upstash` (with working Redis credentials), **or**
-2. Redeploy the previous app Worker version and companion Worker version from Cloudflare dashboard / wrangler history.
+Deploy order is companion Worker first, then the app Worker.
 
-In-memory limiting must not be used to “fix” production.
+- **Only the companion deploy succeeded:** production traffic still hits the previous app Worker. There is nothing to roll back; leave the new companion in place or redeploy the previous companion version if you prefer a clean account state.
+- **New app Worker is live and misbehaving:** roll back **`chakshu-next`** to the prior deployment (Cloudflare dashboard version history or `wrangler deployments`). Do **not** switch `TERMINAL_RATE_LIMIT_BACKEND` to Upstash as a rollback — especially not to an archived Redis database.
+- In-memory limiting must not be used to “fix” production.
 
 ### 2. Run locally
 
