@@ -17,10 +17,10 @@
     "migrate:hikes:r2": "node scripts/migrate-hikes-to-r2.mjs"
   },
   "dependencies": {
-    "@opennextjs/cloudflare": "^1.19.3",
+    "@opennextjs/cloudflare": "^1.21.0",
     "@phosphor-icons/react": "^2.1.10",
     "better-auth": "^1.6.8",
-    "next": "^15.5.15",
+    "next": "^15.5.29",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
@@ -29,8 +29,8 @@
     "@types/react": "^18",
     "@types/react-dom": "^18",
     "eslint": "^9.39.4",
-    "eslint-config-next": "^15.5.15",
+    "eslint-config-next": "^15.5.29",
     "typescript": "^5",
-    "wrangler": "^4.84.1"
+    "wrangler": "^4.173.1"
   }
 }
