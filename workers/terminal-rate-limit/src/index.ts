@@ -17,11 +17,22 @@ type HitOptions = {
   blockMs?: number;
 };
 
+type PurgeOptions = {
+  /**
+   * Test-only: skip the input gate so tests can interleave a concurrent hit
+   * at the `deleteAlarm` await boundary. Production always holds the gate.
+   */
+  allowInterleavingForTest?: boolean;
+};
+
 /**
  * One Durable Object instance per HMAC'd client identity.
  * SQLite stores a single bucket row; requests are serialized by the DO runtime.
  */
 export class TerminalRateLimiter extends DurableObject {
+  /** Test-only hooks; never set in production. */
+  private purgeTestHooks: PurgeOptions | null = null;
+
   constructor(ctx: DurableObjectState, env: object) {
     super(ctx, env);
     this.ctx.blockConcurrencyWhile(async () => {
@@ -34,6 +45,11 @@ export class TerminalRateLimiter extends DurableObject {
         )
       `);
     });
+  }
+
+  /** Test helper: install purge interleave hooks on the live instance. */
+  setPurgeTestHooks(hooks: PurgeOptions | null): void {
+    this.purgeTestHooks = hooks;
   }
 
   private readState(): BucketState | null {
@@ -98,6 +114,27 @@ export class TerminalRateLimiter extends DurableObject {
   }
 
   /**
+   * Durable recovery: any active bucket must have an expiry alarm scheduled
+   * from a fresh wall-clock baseline (never a stale pre-await timestamp).
+   */
+  private async ensureExpiryAlarm(windowMs: number): Promise<void> {
+    const state = this.readState();
+    if (!state) return;
+    await this.scheduleExpiry(state, windowMs, Date.now());
+  }
+
+  private async withPurgeGate(
+    allowInterleavingForTest: boolean | undefined,
+    fn: () => Promise<void>
+  ): Promise<void> {
+    if (allowInterleavingForTest) {
+      await fn();
+      return;
+    }
+    await this.ctx.blockConcurrencyWhile(fn);
+  }
+
+  /**
    * Atomic check-and-update. Optional timing overrides are for tests only;
    * production callers omit them and get PRODUCTION_RATE_LIMIT_POLICY.
    */
@@ -130,12 +167,20 @@ export class TerminalRateLimiter extends DurableObject {
    * Deletes storage only when the bucket is fully expired at `nowMs`.
    * A newer write that races ahead of cleanup keeps the row because the
    * transaction re-reads before deleting.
+   *
+   * Alarm cleanup holds the DO input gate around `deleteAlarm` so a concurrent
+   * `hit()` cannot schedule an alarm that we then wipe. A post-delete recheck
+   * alone is not enough if cleanup is interrupted after `deleteAlarm` and
+   * before reschedule — so we always finish with `ensureExpiryAlarm` using a
+   * fresh `Date.now()` baseline.
    */
   async purgeExpired(
     nowMs: number = Date.now(),
     windowMs: number = PRODUCTION_RATE_LIMIT_POLICY.windowMs
   ): Promise<{ deleted: boolean }> {
-    const deleted = this.ctx.storage.transactionSync(() => {
+    const hooks = this.purgeTestHooks;
+
+    const removedExpired = this.ctx.storage.transactionSync(() => {
       const state = this.readState();
       if (!state) return false;
       if (!isBucketFullyExpired(state, nowMs, windowMs)) {
@@ -145,13 +190,39 @@ export class TerminalRateLimiter extends DurableObject {
       return true;
     });
 
-    if (!deleted) {
-      const state = this.readState();
-      if (state) {
-        await this.scheduleExpiry(state, windowMs, nowMs);
+    if (!removedExpired) {
+      await this.ensureExpiryAlarm(windowMs);
+      return { deleted: false };
+    }
+
+    let deleted = true;
+
+    await this.withPurgeGate(hooks?.allowInterleavingForTest, async () => {
+      const stateAfterDelete = this.readState();
+      if (stateAfterDelete) {
+        // Fresh write already present — use wall clock, not a stale pre-await nowMs.
+        await this.scheduleExpiry(stateAfterDelete, windowMs, Date.now());
+        deleted = false;
+        return;
       }
-    } else {
+
       await this.ctx.storage.deleteAlarm();
+
+      // Recheck after the await: a concurrent hit (test interleave / gate off)
+      // may have written a fresh bucket whose alarm we just cleared.
+      const stateAfterAlarmDelete = this.readState();
+      if (stateAfterAlarmDelete) {
+        await this.scheduleExpiry(stateAfterAlarmDelete, windowMs, Date.now());
+        deleted = false;
+      }
+    });
+
+    // Durable recovery if cleanup was interrupted after wiping an alarm, or
+    // if a fresh bucket exists for any other reason without a pending alarm.
+    await this.ensureExpiryAlarm(windowMs);
+
+    if (this.readState()) {
+      deleted = false;
     }
 
     return { deleted };

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   enforceTerminalRateLimit,
+  logTerminalRateLimitFailure,
+  resolveRateLimitBackend,
   type EnforceRateLimitDeps,
   type EnforceOutcome,
 } from "./terminal-rate-limit";
@@ -428,6 +430,13 @@ export async function handleTerminalPost(
     return rateLimitedResponse(limited.retryAfterSec);
   }
   if (limited.status === "unavailable") {
+    logTerminalRateLimitFailure({
+      reason: limited.reason,
+      // Prefer the backend enforcement actually selected (includes CF runtime env).
+      backend:
+        limited.backend ??
+        resolveRateLimitBackend(deps.enforceDeps ?? {}),
+    });
     return rateLimitUnavailableResponse();
   }
 

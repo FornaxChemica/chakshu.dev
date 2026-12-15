@@ -113,6 +113,7 @@ describe("enforceTerminalRateLimit", () => {
     expect(outcome).toEqual({
       status: "unavailable",
       reason: "missing_hash_secret",
+      backend: "durable",
     });
   });
 
@@ -131,6 +132,7 @@ describe("enforceTerminalRateLimit", () => {
     expect(outcome).toEqual({
       status: "unavailable",
       reason: "missing_binding",
+      backend: "durable",
     });
   });
 

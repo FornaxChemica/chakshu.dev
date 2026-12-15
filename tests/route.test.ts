@@ -42,6 +42,7 @@ describe("handleTerminalPost rate-limit gate", () => {
       async (): Promise<EnforceOutcome> => ({
         status: "unavailable",
         reason: "missing_binding",
+        backend: "durable",
       })
     );
 

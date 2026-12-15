@@ -1,3 +1,4 @@
+export { logTerminalRateLimitFailure } from "./diagnostics";
 export {
   enforceTerminalRateLimit,
   resolveRateLimitBackend,
