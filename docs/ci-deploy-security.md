@@ -13,7 +13,7 @@ appear in the PR/check job.
 
 Do **not** use `pull_request_target` to restore PR access to deploy secrets.
 
-Regression check: `npm run test:ci-boundary` (workflow file + fixture self-test; also run in CI).
+Regression check: `node scripts/check-ci-credential-boundary.mjs` (also run in CI).
 
 ## Required GitHub Production environment settings
 
