@@ -1261,21 +1261,21 @@
         },
         {
           "confidence": "high",
-          "content_sha256": "723bc24d7bf34dba7edad56c14878bb279b08a0ee5df8a4624d85980e1ea960a",
+          "content_sha256": "399dc91e82c35cc901d00d1bd79c9838d724feba08bb4ba012ae370c602bb2ad",
           "eligible": true,
           "external_source_ids": [],
-          "id": "project-chakshu-dev_04_723bc24d7b",
+          "id": "project-chakshu-dev_04_399dc91e82",
           "resume_usage": "bullet",
           "skills": [
             "GitHub API",
             "Cloudflare D1",
-            "Last.fm",
+            "ListenBrainz",
             "Mapbox",
             "Cal.com",
             "SEO"
           ],
           "source_context": "chakshu.dev repository career dossier supplied and approved by the user on 2026-09-14",
-          "text": "Integrated live GitHub repositories with curated D1 project narratives, Last.fm activity, Mapbox, Cal.com, and SEO metadata across a single edge-deployed application.",
+          "text": "Integrated live GitHub repositories with curated D1 project narratives, ListenBrainz activity, Mapbox, Cal.com, and SEO metadata across a single edge-deployed application.",
           "verified": true
         },
         {

@@ -26,7 +26,7 @@ flowchart LR
   subgraph App["chakshu-next · Cloudflare Worker"]
     direction TB
     Pages["Pages<br/>/ · /trails · /projects · /admin"]
-    APIs["APIs<br/>/api/terminal · /api/admin/* · /api/auth/*"]
+    APIs["APIs<br/>/api/terminal · /api/music · /api/admin/* · /api/auth/*"]
     Pages --- APIs
   end
 
@@ -43,7 +43,7 @@ flowchart LR
     LLM["LLMs<br/>Anthropic · OpenAI · Groq · Gemini"]
     GH["GitHub API"]
     Map["Mapbox"]
-    FM["Last.fm"]
+    LB["ListenBrainz"]
   end
 
   CI["GitHub Actions<br/>test → DO worker → app"] -.-> App
@@ -58,13 +58,13 @@ flowchart LR
   APIs --> Profile
   APIs --> LLM
   APIs --> GH
+  APIs --> LB
   Web --> Map
-  Web --> FM
   R2 --> CDN["assets.chakshu.dev"]
   Web --> CDN
 ```
 
-**How it fits together:** OpenNext runs the Next.js 15 app on a Cloudflare Worker. Trails/projects read D1 (JSON fallback locally); admin writes to D1 + R2 behind Better Auth. The homepage terminal hits `/api/terminal` → Durable Object rate limit → privacy gates → verified `data/terminal-profile.json` → LLM waterfall (Supermemory paused). Mapbox and Last.fm are called from the browser. Deploy is `main` → GitHub Actions → companion DO worker → app Worker; runtime secrets live on Cloudflare (`NEXT_PUBLIC_MAPBOX_TOKEN` is build-time only).
+**How it fits together:** OpenNext runs the Next.js 15 app on a Cloudflare Worker. Trails/projects read D1 (JSON fallback locally); admin writes to D1 + R2 behind Better Auth. The homepage terminal hits `/api/terminal` → Durable Object rate limit → privacy gates → verified `data/terminal-profile.json` → LLM waterfall (Supermemory paused). Mapbox is called from the browser; music widgets hit `/api/music`, which proxies ListenBrainz with a proper User-Agent and short cache. Deploy is `main` → GitHub Actions → companion DO worker → app Worker; runtime secrets live on Cloudflare (`NEXT_PUBLIC_MAPBOX_TOKEN` is build-time only).
 
 ---
 

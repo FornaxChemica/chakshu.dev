@@ -278,7 +278,7 @@ export default async function Home() {
           <a href="/music" className="music-teaser">
             <div className="music-teaser-left">
               <div className="music-teaser-label">Current rotation.</div>
-              <div className="music-teaser-sub">weekly rotation pulled live from last.fm/user/chakshujain</div>
+              <div className="music-teaser-sub">weekly rotation pulled live from listenbrainz.org/user/chakshujain</div>
               <div className="music-teaser-note" id="teaser-note"><span className="signal-inline" aria-hidden="true"><i /><i /><i /></span>syncing weekly artists...</div>
               <div className="music-teaser-artists" id="teaser-artists" />
             </div>

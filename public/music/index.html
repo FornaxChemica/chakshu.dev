@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="description" content="Chakshu Jain music dashboard: now playing, recent tracks, top artists, listening clock, and total scrobbles.">
+<meta name="description" content="Chakshu Jain music dashboard: now playing, recent tracks, top artists, listening clock, and total ListenBrainz listens.">
 <title>Chakshu Jain - Music</title>
 <style>
   @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500&family=Space+Mono:wght@400;700&display=swap');
@@ -439,7 +439,7 @@
       <div class="panel-title">Metrics</div>
       <div class="metrics">
         <div class="metric-row">
-          <span class="metric-key">total_scrobbles</span>
+          <span class="metric-key">total_listens</span>
           <span class="metric-val" id="scrobbleCount">—</span>
         </div>
         <div class="metric-row">
@@ -482,21 +482,6 @@
 </main>
 
 <script>
-const LASTFM_USER = 'chakshujain';
-const LASTFM_KEY = 'da674b2d8f3e39ba0cdfb7ae5e8a4629';
-const LASTFM_BASE = 'https://ws.audioscrobbler.com/2.0/';
-
-function lastFmUrl(method, params = {}) {
-  const p = new URLSearchParams({
-    method,
-    user: LASTFM_USER,
-    api_key: LASTFM_KEY,
-    format: 'json',
-    ...params
-  });
-  return `${LASTFM_BASE}?${p.toString()}`;
-}
-
 function spotifySearch(term) {
   return `https://open.spotify.com/search/${encodeURIComponent(term)}`;
 }
@@ -506,9 +491,9 @@ function getTrackLimit() {
 }
 
 function statusMessage(kind) {
-  if (kind === 'timeout') return 'Last.fm took too long. Music feed will retry in 30s.';
-  if (kind === 'rate') return 'Rate limit hit. Last.fm needs a minute. Retrying in 30s.';
-  if (kind === 'empty') return 'No scrobbles returned right now. Probably API nap time.';
+  if (kind === 'timeout') return 'ListenBrainz took too long. Music feed will retry in 30s.';
+  if (kind === 'rate') return 'Rate limit hit. ListenBrainz needs a minute. Retrying in 30s.';
+  if (kind === 'empty') return 'No listens returned right now. Probably API nap time.';
   return 'Music service unreachable. Retrying quietly in the background.';
 }
 
@@ -518,11 +503,14 @@ function classifyMusicError(err) {
   return 'offline';
 }
 
-async function fetchLastFm(method, params = {}, timeoutMs = 9000) {
+async function fetchMusicPayload(artistLimit = 7, timeoutMs = 9000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const limit = getTrackLimit();
   try {
-    const res = await fetch(lastFmUrl(method, params), { signal: controller.signal });
+    const res = await fetch(`/api/music?recentLimit=${limit}&artistLimit=${artistLimit}`, {
+      signal: controller.signal,
+    });
     if (!res.ok) {
       const err = new Error(`http_${res.status}`);
       err.status = res.status;
@@ -543,6 +531,7 @@ function setClock() {
 
 function renderEqBars() {
   const eq = document.getElementById('nowEq');
+  if (!eq || eq.childElementCount > 0) return;
   [0, 0.15, 0.3, 0.1].forEach((delay) => {
     const b = document.createElement('div');
     b.className = 'eq-bar';
@@ -551,138 +540,161 @@ function renderEqBars() {
   });
 }
 
-async function loadNowPlaying() {
+function escapeHtml(value) {
+  return String(value || '').replace(/</g, '&lt;');
+}
+
+function renderNowPlaying(track) {
   const nowStatus = document.getElementById('nowStatus');
-  try {
-    const data = await fetchLastFm('user.getrecenttracks', { limit: '1' });
-    const track = data?.recenttracks?.track?.[0];
-    if (!track) throw new Error('empty');
+  if (!track) throw new Error('empty');
 
-    const name = track?.name || 'Unknown track';
-    const artist = track?.artist?.['#text'] || 'Unknown artist';
-    const isLive = track?.['@attr']?.nowplaying === 'true';
+  const name = track.name || 'Unknown track';
+  const artist = track.artist || 'Unknown artist';
+  const isLive = Boolean(track.isLive);
 
-    document.getElementById('nowTrack').textContent = name;
-    document.getElementById('nowArtist').textContent = artist;
-    document.getElementById('nowState').textContent = isLive ? 'now playing' : 'last played';
-    document.getElementById('nowLink').href = spotifySearch(`${name} ${artist}`);
-    document.getElementById('nowEq').style.display = isLive ? 'flex' : 'none';
+  document.getElementById('nowTrack').textContent = name;
+  document.getElementById('nowArtist').textContent = artist;
+  document.getElementById('nowState').textContent = isLive ? 'now playing' : 'last played';
+  document.getElementById('nowLink').href = track.spotifyUrl || spotifySearch(`${name} ${artist}`);
+  document.getElementById('nowEq').style.display = isLive ? 'flex' : 'none';
 
-    const imgSrc = track?.image?.find((img) => img?.size === 'extralarge')?.['#text']
-      || track?.image?.find((img) => img?.size === 'large')?.['#text']
-      || track?.image?.find((img) => img?.size === 'medium')?.['#text'];
-    const hasImg = imgSrc && !imgSrc.includes('2a96cbd8b46e442fc41c2b86b821562f');
-    const nowArt = document.getElementById('nowArt');
-    if (hasImg) {
-      nowArt.innerHTML = `<img src="${imgSrc}" alt="Album art for ${name}">`;
+  const nowArt = document.getElementById('nowArt');
+  nowArt.replaceChildren();
+  if (track.imageUrl) {
+    const img = document.createElement('img');
+    img.src = track.imageUrl;
+    img.alt = `Album art for ${name}`;
+    nowArt.appendChild(img);
+  }
+  if (nowStatus) {
+    if (isLive) {
+      nowStatus.replaceChildren();
+      const bars = document.createElement('span');
+      bars.className = 'signal-bars';
+      bars.setAttribute('aria-hidden', 'true');
+      for (let i = 0; i < 3; i++) {
+        bars.appendChild(document.createElement('i')).className = 'signal-bar';
+      }
+      nowStatus.appendChild(bars);
+      nowStatus.appendChild(document.createTextNode('live signal locked.'));
     } else {
-      nowArt.innerHTML = '';
+      nowStatus.textContent = 'Nothing live right now. Showing last played.';
     }
-    if (nowStatus) {
-      nowStatus.innerHTML = isLive
-        ? '<span class="signal-bars" aria-hidden="true"><i class="signal-bar"></i><i class="signal-bar"></i><i class="signal-bar"></i></span>live signal locked.'
-        : 'Nothing live right now. Showing last played.';
-    }
-  } catch (err) {
-    const kind = err?.message === 'empty' ? 'empty' : classifyMusicError(err);
-    if (nowStatus) nowStatus.textContent = statusMessage(kind);
   }
 }
 
-async function loadRecentTracks() {
+function renderRecentTracks(tracks) {
   const grid = document.getElementById('tracksGrid');
   const tracksStatus = document.getElementById('tracksStatus');
   const recentTracksTitle = document.getElementById('recentTracksTitle');
   const limit = getTrackLimit();
   if (recentTracksTitle) recentTracksTitle.textContent = `Recent Tracks (${limit})`;
-  try {
-    const data = await fetchLastFm('user.getrecenttracks', { limit: String(limit) });
-    const tracks = data?.recenttracks?.track || [];
-    if (!tracks.length) throw new Error('empty');
-    grid.innerHTML = '';
+  if (!tracks?.length) throw new Error('empty');
 
-    tracks.slice(0, limit).forEach((track) => {
-      const name = track?.name || 'Unknown track';
-      const artist = track?.artist?.['#text'] || 'Unknown artist';
-      const imgSrc = track?.image?.find((img) => img?.size === 'large')?.['#text']
-        || track?.image?.find((img) => img?.size === 'medium')?.['#text'];
-      const hasImg = imgSrc && !imgSrc.includes('2a96cbd8b46e442fc41c2b86b821562f');
+  grid.replaceChildren();
+  tracks.slice(0, limit).forEach((track) => {
+    const name = track?.name || 'Unknown track';
+    const artist = track?.artist || 'Unknown artist';
+    const imgSrc = track?.imageUrl;
+    const href = track?.spotifyUrl || spotifySearch(`${name} ${artist}`);
 
-      const card = document.createElement('a');
-      card.className = 'track-card';
-      card.href = spotifySearch(`${name} ${artist}`);
-      card.target = '_blank';
-      card.rel = 'noopener noreferrer';
+    const card = document.createElement('a');
+    card.className = 'track-card';
+    card.href = href;
+    card.target = '_blank';
+    card.rel = 'noopener noreferrer';
 
-      card.innerHTML = `
-        <div class="track-art">${hasImg ? `<img src="${imgSrc}" alt="Album art for ${name}">` : ''}</div>
-        <div class="track-body">
-          <div class="track-name">${name.replace(/</g, '&lt;')}</div>
-          <div class="track-artist">${artist.replace(/</g, '&lt;')}</div>
-        </div>
-      `;
-      grid.appendChild(card);
-    });
-
-    if (tracksStatus) tracksStatus.textContent = `showing ${limit} recent tracks.`;
-  } catch (err) {
-    const kind = err?.message === 'empty' ? 'empty' : classifyMusicError(err);
-    if (!grid.children.length) {
-      grid.innerHTML = '<div class="empty">Recent tracks will appear once Last.fm responds.</div>';
+    const art = document.createElement('div');
+    art.className = 'track-art';
+    if (imgSrc) {
+      const img = document.createElement('img');
+      img.src = imgSrc;
+      img.alt = `Album art for ${name}`;
+      art.appendChild(img);
     }
-    if (tracksStatus) tracksStatus.textContent = statusMessage(kind);
+
+    const body = document.createElement('div');
+    body.className = 'track-body';
+    const nameEl = document.createElement('div');
+    nameEl.className = 'track-name';
+    nameEl.textContent = name;
+    const artistEl = document.createElement('div');
+    artistEl.className = 'track-artist';
+    artistEl.textContent = artist;
+    body.appendChild(nameEl);
+    body.appendChild(artistEl);
+
+    card.appendChild(art);
+    card.appendChild(body);
+    grid.appendChild(card);
+  });
+
+  if (tracksStatus) tracksStatus.textContent = `showing ${Math.min(limit, tracks.length)} recent tracks.`;
+}
+
+function renderTopArtists(artists) {
+  const list = document.getElementById('artistsList');
+  const artistsStatus = document.getElementById('artistsStatus');
+  if (!artists?.length) throw new Error('empty');
+  list.innerHTML = '';
+
+  const maxPlays = Math.max(...artists.map((a) => Number(a.playcount || 0)), 1);
+  const top = artists[0]?.name || '—';
+  document.getElementById('topArtist').textContent = top;
+
+  artists.slice(0, 7).forEach((artist) => {
+    const name = artist?.name || 'Unknown artist';
+    const plays = Number(artist?.playcount || 0);
+    const width = Math.max(8, Math.round((plays / maxPlays) * 100));
+
+    const row = document.createElement('a');
+    row.className = 'artist-row';
+    row.href = spotifySearch(name);
+    row.target = '_blank';
+    row.rel = 'noopener noreferrer';
+
+    row.innerHTML = `
+      <div class="artist-name">${escapeHtml(name)}</div>
+      <div class="artist-bar-wrap"><div class="artist-bar" style="width:${width}%"></div></div>
+      <div class="artist-count">${plays}</div>
+    `;
+    list.appendChild(row);
+  });
+  if (artistsStatus) {
+    artistsStatus.textContent = 'weekly artist profile synced.';
   }
 }
 
-async function loadTopArtists() {
-  const list = document.getElementById('artistsList');
+function renderListenCount(count) {
+  if (typeof count !== 'number') return;
+  document.getElementById('scrobbleCount').textContent = Number(count).toLocaleString();
+}
+
+async function refreshMusic() {
+  const nowStatus = document.getElementById('nowStatus');
+  const tracksStatus = document.getElementById('tracksStatus');
   const artistsStatus = document.getElementById('artistsStatus');
+  const grid = document.getElementById('tracksGrid');
+  const list = document.getElementById('artistsList');
+
   try {
-    const data = await fetchLastFm('user.gettopartists', { limit: '7', period: '7day' });
-    const artists = data?.topartists?.artist || [];
-    if (!artists.length) throw new Error('empty');
-    list.innerHTML = '';
-
-    const maxPlays = Math.max(...artists.map((a) => Number(a.playcount || 0)), 1);
-    const top = artists[0]?.name || '—';
-    document.getElementById('topArtist').textContent = top;
-
-    artists.slice(0, 7).forEach((artist) => {
-      const name = artist?.name || 'Unknown artist';
-      const plays = Number(artist?.playcount || 0);
-      const width = Math.max(8, Math.round((plays / maxPlays) * 100));
-
-      const row = document.createElement('a');
-      row.className = 'artist-row';
-      row.href = spotifySearch(name);
-      row.target = '_blank';
-      row.rel = 'noopener noreferrer';
-
-      row.innerHTML = `
-        <div class="artist-name">${name.replace(/</g, '&lt;')}</div>
-        <div class="artist-bar-wrap"><div class="artist-bar" style="width:${width}%"></div></div>
-        <div class="artist-count">${plays}</div>
-      `;
-      list.appendChild(row);
-    });
-    if (artistsStatus) artistsStatus.textContent = 'weekly artist profile synced.';
+    const data = await fetchMusicPayload(7);
+    renderNowPlaying(data.nowPlaying);
+    renderRecentTracks(data.recent || []);
+    renderTopArtists(data.topArtists || []);
+    renderListenCount(data.listenCount);
   } catch (err) {
     const kind = err?.message === 'empty' ? 'empty' : classifyMusicError(err);
-    if (!list.children.length) {
-      list.innerHTML = '<div class="empty">Top artists will appear once Last.fm responds.</div>';
+    if (nowStatus) nowStatus.textContent = statusMessage(kind);
+    if (!grid.children.length || grid.querySelector('.status-line, .empty')) {
+      grid.innerHTML = '<div class="empty">Recent tracks will appear once ListenBrainz responds.</div>';
+    }
+    if (tracksStatus) tracksStatus.textContent = statusMessage(kind);
+    if (!list.children.length || list.querySelector('.status-line, .empty')) {
+      list.innerHTML = '<div class="empty">Top artists will appear once ListenBrainz responds.</div>';
     }
     if (artistsStatus) artistsStatus.textContent = statusMessage(kind);
   }
-}
-
-async function loadScrobbles() {
-  try {
-    const data = await fetchLastFm('user.getinfo');
-    const count = data?.user?.playcount;
-    if (count) {
-      document.getElementById('scrobbleCount').textContent = Number(count).toLocaleString();
-    }
-  } catch (_) {}
 }
 
 renderEqBars();
@@ -694,21 +706,12 @@ window.addEventListener('resize', () => {
   const next = window.matchMedia('(max-width: 640px)').matches;
   if (next !== isPhoneTrackLayout) {
     isPhoneTrackLayout = next;
-    loadRecentTracks();
+    refreshMusic();
   }
 });
 
-loadNowPlaying();
-setInterval(loadNowPlaying, 30000);
-
-loadRecentTracks();
-setInterval(loadRecentTracks, 120000);
-
-loadTopArtists();
-setInterval(loadTopArtists, 300000);
-
-loadScrobbles();
-setInterval(loadScrobbles, 600000);
+refreshMusic();
+setInterval(refreshMusic, 30000);
 </script>
 </body>
 </html>
