@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getMusicPayload } from "../../../../lib/listenbrainz";
 
-export const runtime = "edge";
+// OpenNext on Cloudflare rejects App Router `runtime = "edge"` unless the route is
+// split into a separate edge function. Default/nodejs bundle still runs on Workers.
+export const runtime = "nodejs";
 
 const CACHE_CONTROL = "public, max-age=0, s-maxage=30, stale-while-revalidate=60";
 
