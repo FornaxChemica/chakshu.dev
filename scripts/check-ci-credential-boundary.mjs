@@ -79,8 +79,16 @@ if (deployJob) {
       "deploy job must allow only refs/heads/main for push and workflow_dispatch (reject other branches)."
     );
   }
-  if (!/ref:\s*main\b/.test(deployJob)) {
-    fail("deploy job must checkout trusted main (ref: main), not PR artifacts.");
+  // Pin to the tested commit — not a moving branch tip or PR artifacts.
+  if (!/ref:\s*\$\{\{\s*github\.sha\s*\}\}/.test(deployJob)) {
+    fail(
+      "deploy job must checkout the tested commit via ref: ${{ github.sha }} (not a moving branch ref)."
+    );
+  }
+  if (/ref:\s*main\b/.test(deployJob)) {
+    fail(
+      "deploy job must not checkout the moving main branch; pin ref: ${{ github.sha }}."
+    );
   }
   if (!secretCloudflareRefs.test(deployJob)) {
     fail("deploy job must still use CLOUDFLARE_API_TOKEN from the Production environment.");
