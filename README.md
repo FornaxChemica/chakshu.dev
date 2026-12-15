@@ -1,7 +1,7 @@
 # chakshu.dev
 My personal portfolio. Live at https://chakshu.dev
 
-Stack: **Next.js 15** (App Router) → **OpenNext** → **Cloudflare Workers**, with D1, R2, Upstash Redis, and Better Auth.
+Stack: **Next.js 15** (App Router) → **OpenNext** → **Cloudflare Workers**, with D1, R2, a SQLite Durable Object rate limiter (Upstash Redis as optional standby), and Better Auth.
 
 ### Run locally
 
@@ -33,11 +33,12 @@ flowchart LR
   subgraph Store["Cloudflare data"]
     D1[("D1<br/>hikes · featured projects")]
     R2[("R2<br/>GPX · media")]
+    DO["Durable Object<br/>terminal rate limit"]
     Static["Assets<br/>+ JSON fallbacks"]
   end
 
   subgraph Services["External"]
-    Upstash[("Upstash<br/>rate limits")]
+    Upstash[("Upstash<br/>optional standby")]
     Profile["terminal-profile.json<br/>verified facts"]
     LLM["LLMs<br/>Anthropic · OpenAI · Groq · Gemini"]
     GH["GitHub API"]
@@ -45,14 +46,15 @@ flowchart LR
     FM["Last.fm"]
   end
 
-  CI["GitHub Actions<br/>build → deploy"] -.-> App
+  CI["GitHub Actions<br/>test → DO worker → app"] -.-> App
 
   Web --> Pages
   Admin --> Pages
   APIs --> D1
   APIs --> R2
   APIs --> Static
-  APIs --> Upstash
+  APIs --> DO
+  APIs -.-> Upstash
   APIs --> Profile
   APIs --> LLM
   APIs --> GH
@@ -62,7 +64,7 @@ flowchart LR
   Web --> CDN
 ```
 
-**How it fits together:** OpenNext runs the Next.js 15 app on a Cloudflare Worker. Trails/projects read D1 (JSON fallback locally); admin writes to D1 + R2 behind Better Auth. The homepage terminal hits `/api/terminal` → Upstash rate limit → privacy gates → verified `data/terminal-profile.json` → LLM waterfall (Supermemory paused). Mapbox and Last.fm are called from the browser. Deploy is `main` → GitHub Actions → Worker; runtime secrets live on Cloudflare (`NEXT_PUBLIC_MAPBOX_TOKEN` is build-time only).
+**How it fits together:** OpenNext runs the Next.js 15 app on a Cloudflare Worker. Trails/projects read D1 (JSON fallback locally); admin writes to D1 + R2 behind Better Auth. The homepage terminal hits `/api/terminal` → Durable Object rate limit → privacy gates → verified `data/terminal-profile.json` → LLM waterfall (Supermemory paused). Mapbox and Last.fm are called from the browser. Deploy is `main` → GitHub Actions → companion DO worker → app Worker; runtime secrets live on Cloudflare (`NEXT_PUBLIC_MAPBOX_TOKEN` is build-time only).
 
 ---
 
@@ -101,26 +103,57 @@ Groq fallback behavior:
 
 ### Rate limiting
 
-The endpoint enforces IP-based limits before calling the model provider.
+`POST /api/terminal` enforces **8 requests per client per 60-second window**. The 9th request starts a **5-minute cooldown** and returns `429` with `Retry-After: 300`. Requests during cooldown return the remaining time (rounded up) and do **not** extend the cooldown.
 
-- `RATE_LIMIT_WINDOW_MS` (default: `60000`)
-- `RATE_LIMIT_MAX_REQUESTS` (default: `8`)
-- `RATE_LIMIT_BLOCK_MS` (default: `300000`)
-- `RATE_LIMIT_KEY_PREFIX` (default: `terminal_rl`)
+| Mode | When | Backend |
+|------|------|---------|
+| Production default | `TERMINAL_RATE_LIMIT_BACKEND` unset or `durable` | SQLite Durable Object (`chakshu-terminal-rate-limit`) |
+| Manual standby | `TERMINAL_RATE_LIMIT_BACKEND=upstash` | Upstash Redis REST (single backend — no dual writes / no auto-failover) |
+| Local development | `NODE_ENV=development` without a DO binding | In-memory only (never a production fallback) |
 
-If a client exceeds the limit, the API returns `429 rate_limited` with a `Retry-After` header.
+Production identity uses **`CF-Connecting-IP` only** (never `X-Forwarded-For` / `X-Real-IP`). The IP is HMAC'd with `TERMINAL_RATE_LIMIT_HASH_KEY` for Durable Object naming. Raw IPs, prompts, hashes, and secrets are not logged. Missing IP uses a shared sentinel bucket (no bypass). If the selected production backend is missing, times out, or returns invalid data, the API returns **503** and does **not** call an AI provider.
 
-### Shared global limits (recommended)
+#### Setup (Durable Object — production default)
 
-To enforce limits across all Worker isolates, connect Upstash Redis:
+1. Deploy the private companion Worker (no public routes; `workers_dev` / preview URLs off):
 
-- `UPSTASH_REDIS_REST_URL` — HTTPS REST URL (not the redis-cli string)
-- `UPSTASH_REDIS_REST_TOKEN`
+```bash
+npm run deploy:rate-limit
+```
 
-Behavior:
+2. Set the HMAC secret on the **app** Worker (name only is checked in CI — value is never printed):
 
-- If Upstash vars are set, the API uses Redis-backed shared rate limiting.
-- If Upstash is unavailable at runtime, the API falls back to in-memory limiting so protection still remains.
+```bash
+npx wrangler secret put TERMINAL_RATE_LIMIT_HASH_KEY
+```
+
+3. Deploy the app (CI does companion → app on `main`):
+
+```bash
+npm run deploy
+```
+
+Wrangler binding (already in `wrangler.jsonc`): `TERMINAL_RATE_LIMITER` → class `TerminalRateLimiter` on script `chakshu-terminal-rate-limit`.
+
+#### Manual Upstash activation (standby only)
+
+Keep `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` configured if you want Redis as an emergency switch. To use it:
+
+```bash
+npx wrangler secret put TERMINAL_RATE_LIMIT_BACKEND
+# value: upstash
+```
+
+Only Upstash handles limits in that mode. Failures return 503 (no memory fallback, no Durable Object calls). Switch back by deleting the var or setting `durable`.
+
+Do **not** point tests or health checks at an archived Upstash database.
+
+#### Rollback
+
+1. Set `TERMINAL_RATE_LIMIT_BACKEND=upstash` (with working Redis credentials), **or**
+2. Redeploy the previous app Worker version and companion Worker version from Cloudflare dashboard / wrangler history.
+
+In-memory limiting must not be used to “fix” production.
 
 ### 2. Run locally
 
@@ -128,15 +161,22 @@ Behavior:
 npm run dev
 ```
 
+Rate-limit tests:
+
+```bash
+npm test
+npm run test:preview-terminal   # OpenNext/Wrangler local preview of /api/terminal
+```
+
 ### 3. Deploy
 
-Deploy via GitHub Actions on `main`, or locally:
+Deploy via GitHub Actions on `main` (test → companion DO Worker → app), or locally:
 
 ```bash
 npm run deploy
 ```
 
-Set the same runtime secrets on the Cloudflare Worker (`npx wrangler secret put …`). The terminal UI calls `/api/terminal` on the deployed Worker automatically.
+Set runtime secrets on the Cloudflare Worker (`npx wrangler secret put …`), including `TERMINAL_RATE_LIMIT_HASH_KEY`. The terminal UI calls `/api/terminal` on the deployed Worker automatically.
 
 ## Featured Projects + `/projects`
 

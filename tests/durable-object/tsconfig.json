@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "moduleResolution": "bundler",
+    "types": ["@cloudflare/vitest-plugin/types"]
+  },
+  "include": [
+    "./**/*.ts",
+    "../../workers/terminal-rate-limit/src/**/*.ts",
+    "../../lib/terminal-rate-limit/**/*.ts",
+    "../../workers/terminal-rate-limit/worker-configuration.d.ts"
+  ]
+}

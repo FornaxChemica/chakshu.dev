@@ -6,13 +6,21 @@
     "build": "next build",
     "dev": "next dev",
     "start": "next start",
-    "lint": "eslint",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p workers/terminal-rate-limit/tsconfig.json",
+    "test": "vitest run && npm run test:durable",
+    "test:unit": "vitest run",
+    "test:durable": "vitest run --config workers/terminal-rate-limit/vitest.config.mts",
+    "test:preview-terminal": "node scripts/test-terminal-rate-limit-preview.mjs",
     "snapshots:at": "node scripts/update-snapshot-at.mjs",
     "hike:add": "node scripts/add-hike-from-gpx.mjs",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
-    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "deploy:rate-limit": "wrangler deploy -c workers/terminal-rate-limit/wrangler.jsonc",
+    "deploy:rate-limit:dry-run": "wrangler deploy -c workers/terminal-rate-limit/wrangler.jsonc --dry-run",
+    "deploy:app:dry-run": "opennextjs-cloudflare build && wrangler deploy --dry-run",
+    "deploy": "npm run deploy:rate-limit && opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload",
-    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
+    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts && wrangler types -c workers/terminal-rate-limit/wrangler.jsonc --env-interface TerminalRateLimitEnv workers/terminal-rate-limit/worker-configuration.d.ts",
     "d1:seed:generate": "node scripts/generate-d1-seed.mjs",
     "migrate:hikes:r2": "node scripts/migrate-hikes-to-r2.mjs"
   },
@@ -25,12 +33,15 @@
     "react-dom": "18.3.1"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.11.3",
+    "@cloudflare/workers-types": "^4.20260421.1",
     "@types/node": "^20",
     "@types/react": "^18",
     "@types/react-dom": "^18",
     "eslint": "^9.39.4",
     "eslint-config-next": "^15.5.29",
     "typescript": "^5",
+    "vitest": "^4.1.0",
     "wrangler": "^4.173.1"
   }
 }
