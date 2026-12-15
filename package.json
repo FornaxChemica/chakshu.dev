@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit && tsc --noEmit -p workers/terminal-rate-limit/tsconfig.json",
+    "test:ci-boundary": "node scripts/check-ci-credential-boundary.mjs",
     "test": "vitest run && npm run test:durable",
     "test:unit": "vitest run",
     "test:durable": "vitest run --config workers/terminal-rate-limit/vitest.config.mts",
