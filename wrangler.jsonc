@@ -47,5 +47,15 @@
 		// Enable image optimization
 		// see https://opennext.js.org/cloudflare/howtos/image
 		"binding": "IMAGES"
+	},
+	"durable_objects": {
+		"bindings": [
+			{
+				// Production terminal rate limiter (SQLite DO hosted by companion worker).
+				"name": "TERMINAL_RATE_LIMITER",
+				"class_name": "TerminalRateLimiter",
+				"script_name": "chakshu-terminal-rate-limit"
+			}
+		]
 	}
 }
