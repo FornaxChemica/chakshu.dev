@@ -130,12 +130,17 @@ export class TerminalRateLimiter extends DurableObject {
    * Deletes storage only when the bucket is fully expired at `nowMs`.
    * A newer write that races ahead of cleanup keeps the row because the
    * transaction re-reads before deleting.
+   *
+   * Alarm deletion must re-check storage after any `await`: a concurrent
+   * `hit()` can schedule a new alarm between "deleted expired row" and
+   * `deleteAlarm()`, and clearing that alarm would leave an active bucket
+   * without expiry.
    */
   async purgeExpired(
     nowMs: number = Date.now(),
     windowMs: number = PRODUCTION_RATE_LIMIT_POLICY.windowMs
   ): Promise<{ deleted: boolean }> {
-    const deleted = this.ctx.storage.transactionSync(() => {
+    const removedExpired = this.ctx.storage.transactionSync(() => {
       const state = this.readState();
       if (!state) return false;
       if (!isBucketFullyExpired(state, nowMs, windowMs)) {
@@ -145,16 +150,30 @@ export class TerminalRateLimiter extends DurableObject {
       return true;
     });
 
-    if (!deleted) {
+    if (!removedExpired) {
       const state = this.readState();
       if (state) {
         await this.scheduleExpiry(state, windowMs, nowMs);
       }
-    } else {
-      await this.ctx.storage.deleteAlarm();
+      return { deleted: false };
     }
 
-    return { deleted };
+    // Recheck after the sync write — and again conceptually after awaits —
+    // so a fresh hit that landed on the empty object keeps its alarm.
+    const stateAfterDelete = this.readState();
+    if (stateAfterDelete) {
+      await this.scheduleExpiry(stateAfterDelete, windowMs, nowMs);
+      return { deleted: false };
+    }
+
+    await this.ctx.storage.deleteAlarm();
+    const stateAfterAlarmDelete = this.readState();
+    if (stateAfterAlarmDelete) {
+      await this.scheduleExpiry(stateAfterAlarmDelete, windowMs, nowMs);
+      return { deleted: false };
+    }
+
+    return { deleted: true };
   }
 
   async alarm(): Promise<void> {

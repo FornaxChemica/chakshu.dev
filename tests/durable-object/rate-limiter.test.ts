@@ -4,6 +4,7 @@ import {
   runDurableObjectAlarm,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { PRODUCTION_RATE_LIMIT_POLICY } from "../../lib/terminal-rate-limit/policy";
 import type { TerminalRateLimiter } from "../../workers/terminal-rate-limit/src/index";
 
 const SHORT = { windowMs: 1_000, maxRequests: 8, blockMs: 5_000 };
@@ -117,26 +118,43 @@ describe("TerminalRateLimiter Durable Object", () => {
     expect(await stub.getState()).toEqual(active);
   });
 
-  it("alarm purge deletes only fully expired buckets", async () => {
+  it("alarm() purges fully expired buckets via the alarm handler", async () => {
     const stub = stubFor(`alarm-${crypto.randomUUID()}`);
+    const windowMs = PRODUCTION_RATE_LIMIT_POLICY.windowMs;
+    await stub.seedState({
+      count: 1,
+      windowStart: Date.now() - windowMs - 5_000,
+      blockedUntil: 0,
+    });
+
+    await runInDurableObject(stub, async (_instance, state) => {
+      await state.storage.setAlarm(Date.now() + 5);
+    });
+
+    await runDurableObjectAlarm(stub);
+    expect(await stub.getState()).toBeNull();
+  });
+
+  it("fresh bucket keeps an expiry alarm when interleaved with expiry purge", async () => {
+    const stub = stubFor(`alarm-keep-${crypto.randomUUID()}`);
+
     await stub.seedState({
       count: 1,
       windowStart: 0,
       blockedUntil: 0,
     });
 
-    // Schedule and fire an alarm; purgeExpired uses production window by default
-    // in alarm(), so seed with a window far in the past relative to Date.now().
-    await runInDurableObject(stub, async (instance: TerminalRateLimiter, state) => {
-      await state.storage.setAlarm(Date.now() + 10);
-    });
+    // Concurrent hit during purgeExpired's await boundary must not leave the
+    // active bucket without an alarm (Sourcery: Active buckets lose expiry alarms).
+    const purgePromise = stub.purgeExpired(2_000, 1_000);
+    const hitPromise = stub.hit({ ...SHORT, nowMs: 9_000 });
+    await Promise.all([purgePromise, hitPromise]);
 
-    // Direct purge with explicit window is the deterministic assertion.
-    const result = await stub.purgeExpired(2_000, 1_000);
-    expect(result.deleted).toBe(true);
-    expect(await stub.getState()).toBeNull();
-
-    // Keep alarm helper referenced so the runtime import stays covered.
-    expect(typeof runDurableObjectAlarm).toBe("function");
+    expect(await stub.getState()).not.toBeNull();
+    const alarm = await runInDurableObject(
+      stub,
+      async (_instance, state) => state.storage.getAlarm()
+    );
+    expect(alarm).toEqual(expect.any(Number));
   });
 });
