@@ -9,11 +9,11 @@ appear in the PR/check job.
 | Job | When | Credentials |
 |-----|------|-------------|
 | `test` | `pull_request`, `push`, `workflow_dispatch` | **None** for Cloudflare. Wrangler `--dry-run` is local-only. `NEXT_PUBLIC_MAPBOX_TOKEN` may be present (public client build token). |
-| `deploy` | **Only** `refs/heads/main` on `push` or `workflow_dispatch` | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` from the **Production** GitHub Environment. Fresh checkout of `main` (not PR artifacts). Companion Worker first, then app. |
+| `deploy` | **Only** `refs/heads/main` on `push` or `workflow_dispatch` | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` from the **Production** GitHub Environment. Checkout of the exact tested commit (`ref: ${{ github.sha }}`), not a moving `main` tip or PR artifacts. Companion Worker first, then app. |
 
 Do **not** use `pull_request_target` to restore PR access to deploy secrets.
 
-Regression check: `node scripts/check-ci-credential-boundary.mjs` (also run in CI).
+Regression check: `npm run test:ci-boundary` (workflow file + fixture self-test; also run in CI).
 
 ## Required GitHub Production environment settings
 
