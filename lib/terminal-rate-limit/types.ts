@@ -20,7 +20,12 @@ export type RateLimitHitResult = {
 export type EnforceOutcome =
   | { status: "allowed" }
   | { status: "rate_limited"; retryAfterSec: number }
-  | { status: "unavailable"; reason: string };
+  | {
+      status: "unavailable";
+      reason: string;
+      /** Backend actually selected by enforcement (including CF runtime env). */
+      backend: RateLimitBackendName;
+    };
 
 export type RateLimitBackendName = "durable" | "upstash" | "memory";
 
@@ -36,6 +41,9 @@ export type TerminalRateLimiterRpc = {
     nowMs?: number,
     windowMs?: number
   ): Promise<{ deleted: boolean }>;
+  setPurgeTestHooks?(
+    hooks: { allowInterleavingForTest?: boolean } | null
+  ): void;
 };
 
 /** Untyped DO namespace — avoids DurableObjectBranded constraint in app code. */

@@ -432,7 +432,10 @@ export async function handleTerminalPost(
   if (limited.status === "unavailable") {
     logTerminalRateLimitFailure({
       reason: limited.reason,
-      backend: resolveRateLimitBackend(deps.enforceDeps ?? {}),
+      // Prefer the backend enforcement actually selected (includes CF runtime env).
+      backend:
+        limited.backend ??
+        resolveRateLimitBackend(deps.enforceDeps ?? {}),
     });
     return rateLimitUnavailableResponse();
   }

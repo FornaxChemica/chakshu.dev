@@ -8,7 +8,7 @@ Automated summary / reviewer’s guide items are **not** counted as findings.
 | 2 | Branch `workflow_dispatch` can overwrite production | **Fix** | Same CI PR: deploy `if:` requires `refs/heads/main`; shared production concurrency group. |
 | 3 | Upstash INCR/SET can leave keys without TTL | **Defer** | Upstash stays manual/inactive. Before any enablement: atomic counter+expiry (Lua/`SET` with EX). Do not use archived Redis. |
 | 4 | Concurrent Upstash over-limit overwrites cooldown | **Defer** | Before enablement: set block key only if absent (`SET NX` / equivalent) so cooldowns do not extend or shrink races. |
-| 5 | Active DO buckets lose expiry alarms | **Fix** | This PR: `purgeExpired` rechecks storage after awaits before/after `deleteAlarm`; alarm + interleaved-hit tests. |
+| 5 | Active DO buckets lose expiry alarms | **Fix** | This PR: purge holds the input gate around `deleteAlarm`, reschedules with fresh `Date.now()`, and always ends with `ensureExpiryAlarm` so an interrupted wipe cannot strand a fresh bucket. |
 | 6 | Upstash keys embed raw IPs | **Defer** | Before enablement: HMAC client identity for Redis key names (same secret as DO naming). |
 | 7 | Preview test can leave `.dev.vars` behind | **Defer** | Test-only hygiene; track as follow-up when next touching preview script. |
 | 8 | Terminal UI shows offline fallback on 503 | **Defer** | UX polish in `public/terminal.js`; not a limiter correctness/security blocker. |

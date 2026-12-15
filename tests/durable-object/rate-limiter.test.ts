@@ -4,7 +4,10 @@ import {
   runDurableObjectAlarm,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { PRODUCTION_RATE_LIMIT_POLICY } from "../../lib/terminal-rate-limit/policy";
+import {
+  expiryAlarmAt,
+  PRODUCTION_RATE_LIMIT_POLICY,
+} from "../../lib/terminal-rate-limit/policy";
 import type { TerminalRateLimiter } from "../../workers/terminal-rate-limit/src/index";
 
 const SHORT = { windowMs: 1_000, maxRequests: 8, blockMs: 5_000 };
@@ -86,7 +89,6 @@ describe("TerminalRateLimiter Durable Object", () => {
     await stub.hit({ ...SHORT, nowMs: 100_100 });
 
     await runInDurableObject(stub, async (instance: TerminalRateLimiter) => {
-      // Simulate eviction of in-memory fields; SQLite row must remain.
       expect(await instance.getState()).toEqual({
         count: 2,
         windowStart: 100_000,
@@ -108,7 +110,6 @@ describe("TerminalRateLimiter Durable Object", () => {
       blockedUntil: 0,
     });
 
-    // Active write lands before purge observes expiry.
     await stub.hit({ ...SHORT, nowMs: 5_000 });
     const active = await stub.getState();
     expect(active?.count).toBeGreaterThan(0);
@@ -135,8 +136,44 @@ describe("TerminalRateLimiter Durable Object", () => {
     expect(await stub.getState()).toBeNull();
   });
 
-  it("fresh bucket keeps an expiry alarm when interleaved with expiry purge", async () => {
+  it("legacy deleteAlarm wipe without recovery strands a fresh bucket", async () => {
+    // Property the old path violated: late deleteAlarm with no ensureExpiryAlarm
+    // leaves an active row with no expiry.
+    const stub = stubFor(`legacy-race-${crypto.randomUUID()}`);
+    const hitNow = Date.now();
+
+    await stub.seedState({
+      count: 1,
+      windowStart: 0,
+      blockedUntil: 0,
+    });
+    await runInDurableObject(stub, async (_instance, state) => {
+      state.storage.sql.exec(`DELETE FROM bucket WHERE id = 1`);
+      await state.storage.deleteAlarm();
+    });
+
+    await stub.hit({ ...SHORT, nowMs: hitNow });
+    const afterHit = await runInDurableObject(
+      stub,
+      async (_instance, state) => state.storage.getAlarm()
+    );
+    expect(afterHit).toEqual(expect.any(Number));
+
+    await runInDurableObject(stub, async (_instance, state) => {
+      await state.storage.deleteAlarm();
+    });
+
+    expect(await stub.getState()).not.toBeNull();
+    const stranded = await runInDurableObject(
+      stub,
+      async (_instance, state) => state.storage.getAlarm()
+    );
+    expect(stranded).toBeNull();
+  });
+
+  it("forces deleteAlarm interleave and keeps a correctly timed expiry alarm", async () => {
     const stub = stubFor(`alarm-keep-${crypto.randomUUID()}`);
+    const hitNow = Date.now();
 
     await stub.seedState({
       count: 1,
@@ -144,17 +181,71 @@ describe("TerminalRateLimiter Durable Object", () => {
       blockedUntil: 0,
     });
 
-    // Concurrent hit during purgeExpired's await boundary must not leave the
-    // active bucket without an alarm (Sourcery: Active buckets lose expiry alarms).
-    const purgePromise = stub.purgeExpired(2_000, 1_000);
-    const hitPromise = stub.hit({ ...SHORT, nowMs: 9_000 });
-    await Promise.all([purgePromise, hitPromise]);
+    // Deterministic race: concurrent hit runs during deleteAlarm's await so the
+    // completing deleteAlarm wipes the fresh alarm. Without post-await recovery
+    // the bucket would be stranded (see legacy test above).
+    const purgeResult = await runInDurableObject(
+      stub,
+      async (instance: TerminalRateLimiter, state) => {
+        const originalDeleteAlarm = state.storage.deleteAlarm.bind(state.storage);
+        let interleaved = false;
+        state.storage.deleteAlarm = async () => {
+          const deleting = originalDeleteAlarm();
+          await instance.hit({ ...SHORT, nowMs: hitNow });
+          interleaved = true;
+          await deleting;
+        };
 
-    expect(await stub.getState()).not.toBeNull();
+        instance.setPurgeTestHooks({ allowInterleavingForTest: true });
+        try {
+          const result = await instance.purgeExpired(hitNow, SHORT.windowMs);
+          expect(interleaved).toBe(true);
+          return result;
+        } finally {
+          instance.setPurgeTestHooks(null);
+          state.storage.deleteAlarm = originalDeleteAlarm;
+        }
+      }
+    );
+
+    expect(purgeResult.deleted).toBe(false);
+
+    const bucket = await stub.getState();
+    expect(bucket).not.toBeNull();
+    expect(bucket?.windowStart).toBe(hitNow);
+
     const alarm = await runInDurableObject(
       stub,
       async (_instance, state) => state.storage.getAlarm()
     );
     expect(alarm).toEqual(expect.any(Number));
+
+    // Reschedule must use a fresh wall-clock baseline, not stale pre-await nowMs.
+    const logicalExpiry = expiryAlarmAt(bucket!, SHORT.windowMs) + 1;
+    const delayFromFresh = Math.max(1, logicalExpiry - Date.now());
+    const delayFromStale = Math.max(1, logicalExpiry - (hitNow - 5_000));
+    expect(delayFromStale).toBeGreaterThan(delayFromFresh);
+    expect(alarm).toBeLessThanOrEqual(Date.now() + delayFromFresh + 2_000);
+  });
+
+  it("ensureExpiryAlarm recovery restores alarm after interrupted wipe", async () => {
+    const stub = stubFor(`recover-${crypto.randomUUID()}`);
+    const t0 = Date.now();
+    await stub.hit({ ...SHORT, nowMs: t0 });
+
+    await runInDurableObject(stub, async (_instance, state) => {
+      await state.storage.deleteAlarm();
+      expect(await state.storage.getAlarm()).toBeNull();
+    });
+
+    // Non-expired row: purge must still restore the alarm (durable recovery).
+    await stub.purgeExpired(t0 + 100, SHORT.windowMs);
+
+    const alarm = await runInDurableObject(
+      stub,
+      async (_instance, state) => state.storage.getAlarm()
+    );
+    expect(alarm).toEqual(expect.any(Number));
+    expect(await stub.getState()).not.toBeNull();
   });
 });
