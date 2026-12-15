@@ -119,11 +119,16 @@ export async function enforceTerminalRateLimit(
 
   const backend = resolveRateLimitBackend(merged);
   const { material } = resolveProductionClientIp(req.headers);
+  const unavailable = (reason: string): EnforceOutcome => ({
+    status: "unavailable",
+    reason,
+    backend,
+  });
 
   try {
     if (backend === "memory") {
       if (!isDevelopment(merged)) {
-        return { status: "unavailable", reason: "memory_not_allowed_in_production" };
+        return unavailable("memory_not_allowed_in_production");
       }
       const result = checkMemoryRateLimit(material, {
         nowMs: deps.nowMs,
@@ -139,7 +144,7 @@ export async function enforceTerminalRateLimit(
       const restUrl = readEnv(merged, "UPSTASH_REDIS_REST_URL");
       const restToken = readEnv(merged, "UPSTASH_REDIS_REST_TOKEN");
       if (!restUrl || !restToken) {
-        return { status: "unavailable", reason: "upstash_misconfigured" };
+        return unavailable("upstash_misconfigured");
       }
       const result = await checkUpstashRateLimit({
         restUrl,
@@ -162,12 +167,12 @@ export async function enforceTerminalRateLimit(
         : undefined) ?? readEnv(merged, "TERMINAL_RATE_LIMIT_HASH_KEY");
 
     if (!hashKey) {
-      return { status: "unavailable", reason: "missing_hash_secret" };
+      return unavailable("missing_hash_secret");
     }
 
     const namespace = merged.env?.TERMINAL_RATE_LIMITER;
     if (!namespace) {
-      return { status: "unavailable", reason: "missing_binding" };
+      return unavailable("missing_binding");
     }
 
     const objectName = await hashClientIdentity(material, hashKey);
@@ -187,8 +192,8 @@ export async function enforceTerminalRateLimit(
       error instanceof UpstashRateLimitError ||
       error instanceof DurableRateLimitError
     ) {
-      return { status: "unavailable", reason: error.message };
+      return unavailable(error.message);
     }
-    return { status: "unavailable", reason: "rate_limit_error" };
+    return unavailable("rate_limit_error");
   }
 }
